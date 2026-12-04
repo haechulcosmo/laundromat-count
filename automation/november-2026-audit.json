@@ -1,10 +1,10 @@
 {
   "month": "2026-11",
-  "total": 87,
+  "total": 86,
   "judgments": {
-    "사용자검토필요": 64,
-    "기존/양도매장": 22,
-    "신규오픈": 1
+    "신규오픈": 7,
+    "사용자검토필요": 43,
+    "기존/양도매장": 36
   },
   "removedDuplicates": [
     {
@@ -44,5 +44,13 @@
     }
   ],
   "roadviewVerified": 14,
-  "roadviewReviewCompleted": false
+  "roadviewReviewCompleted": false,
+  "excludedNonStores": [
+    {
+      "id": 2026030456,
+      "name": "대신 빨래 수거배달",
+      "reason": "2026-11-06 / 사업자가 빨래방 이용을 대행하는 수거·배달 서비스라고 공지. 신규 셀프빨래방 집계 범위에서 제외.",
+      "evidenceUrl": "https://pcmap.place.naver.com/place/2076866678/feed"
+    }
+  ]
 }

@@ -8,17 +8,32 @@ from repair_app_data import monthly_history
 from adjudication_policy import apply_owner_corrections, verified_new
 
 
-def apply_review_evidence(records: list[dict]) -> None:
+def apply_review_evidence(records: list[dict]) -> list[dict]:
     path = Path(__file__).with_name('november-2026-review-evidence.json')
     evidence = {item['id']: item for item in json.loads(path.read_text(encoding='utf-8'))}
+    excluded_by_place = {item['placeId']: item for item in evidence.values() if item['judgment'] == '집계 제외'}
+    excluded = []
     for row in records:
-        item = evidence.get(row['id'])
+        item = evidence.get(row['id']) or excluded_by_place.get(row.get('placeId'))
         if row.get('month') != '2026-11' or item is None:
             continue
         row['name'] = item.get('name', row['name'])
         row['placeId'] = item['placeId']
-        row['address'] = item['address']
+        if item.get('address'):
+            row.setdefault('sourceAddress', row['address'])
+            row['address'] = item['address']
         row['naverUrl'] = f"https://map.naver.com/p/entry/place/{item['placeId']}"
+        if 'evidenceDate' in item:
+            note = f"{item['evidenceDate']} / {item['note']}"
+            if item['judgment'] == '집계 제외':
+                excluded.append({'id': row['id'], 'name': row['name'], 'reason': note, 'evidenceUrl': item['evidenceUrl']})
+                continue
+            if item['judgment'] == '기존/양도매장' and item['evidenceDate'] >= row['date'][:10]:
+                raise ValueError(f"등록일 이후 운영 근거: {row['id']}")
+            row.update(judgment=item['judgment'], reviewRequired=False, adjudicationLocked=True,
+                       reason=note, evidenceNote=note, evidenceType='날짜가 확인된 플레이스 공지·리뷰',
+                       evidenceUrl=item['evidenceUrl'], operationEvidenceDate=item['evidenceDate'])
+            continue
         row['roadviewUrl'] = item['roadviewUrl']
         row['evidenceNote'] = f"{item['roadviewDate']} 촬영 / {item['note']}"
         if not item['judgment']:
@@ -32,17 +47,21 @@ def apply_review_evidence(records: list[dict]) -> None:
             roadviewEvidenceUrl=item['roadviewUrl'],
             roadviewBeforeRegistrationHasLaundry=item['judgment'] == '기존/양도매장',
         )
+    return excluded
 
 
 def main():
     html, data = load_app_data()
     records = data['records']
     apply_owner_corrections(records)
-    apply_review_evidence(records)
+    excluded = apply_review_evidence(records)
+    excluded_ids = {item['id'] for item in excluded}
     removed = []
     seen = {}
     kept = []
     for row in records:
+        if row['id'] in excluded_ids and row.get('month') == '2026-11':
+            continue
         name = ''.join(str(row.get('name') or '').split())
         phone = str(row.get('phone') or '')
         region = str(row.get('address') or '').split()[:2]
@@ -81,6 +100,9 @@ def main():
     path = Path(__file__).parent / 'november-2026-audit.json'
     previous = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     summary['removedDuplicates'] = previous.get('removedDuplicates', []) + removed
+    summary['excludedNonStores'] = previous.get('excludedNonStores', []) + [
+        item for item in excluded if item['id'] not in {row['id'] for row in previous.get('excludedNonStores', [])}
+    ]
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     replace_app_data(html, data)
     print(json.dumps({k:v for k,v in summary.items() if k != 'removedDuplicates'}, ensure_ascii=False))
