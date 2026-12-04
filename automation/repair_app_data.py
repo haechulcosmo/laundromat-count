@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
+from adjudication_policy import verified_new, apply_owner_corrections
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -350,7 +351,7 @@ def main() -> None:
                 record["evidenceNote"] = "명확한 과거 동일매장 근거 미확인"
                 demoted_existing += 1
 
-        if record.get("judgment") == "사용자검토필요" and pid:
+        if record.get("judgment") == "사용자검토필요" and pid and verified_new(record):
             record["judgment"] = "신규오픈"
             record["reviewRequired"] = False
             record["reason"] = "네이버 매장 매칭이 확인됐고 공개 범위 내 과거 동일 매장 재등장 근거가 확인되지 않아 신규오픈으로 반영"
@@ -386,6 +387,7 @@ def main() -> None:
 
         prior_records.append(record)
 
+    apply_owner_corrections(records)
     records.sort(key=lambda row: row.get("date", ""), reverse=True)
     data["records"] = records
     data["monthlyHistory"] = monthly_history(records)

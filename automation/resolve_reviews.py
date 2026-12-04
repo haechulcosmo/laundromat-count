@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import requests
+from automation.adjudication_policy import verified_new
 from bs4 import BeautifulSoup
 
 from automation.monthly_update import (
@@ -270,7 +271,7 @@ def process_month(month: str) -> int:
             record["reason"] = f"과거 동일 또는 동일 가능 매장이 {str(prior.get('date') or '')[:10]}에 이미 확인되어 기존/양도매장으로 분류"
             record["evidenceNote"] = f"검색상호 {best['name']} / 기준매장 {prior.get('name') or ''}"
             changed += 1
-        elif score >= 11:
+        elif score >= 11 and verified_new(record):
             record["judgment"] = NEW
             record["reviewRequired"] = False
             record["reason"] = "네이버 검색으로 상호가 확인되고 공개 단서상 과거 동일 매장 재등장 근거가 확인되지 않아 신규오픈으로 반영"

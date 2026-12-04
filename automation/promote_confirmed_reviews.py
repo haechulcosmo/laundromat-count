@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from adjudication_policy import verified_new
 from pathlib import Path
 
 
@@ -129,7 +130,7 @@ def main() -> None:
             record["reviewRequired"] = False
             record["reason"] = "과거 동일 매장 정황이 확인되어 기존/양도매장으로 분류"
             record["evidenceType"] = "과거 동일매장 정황"
-        else:
+        elif verified_new(record):
             record["judgment"] = "신규오픈"
             record["reviewRequired"] = False
             record["reason"] = "네이버 상호 확인이 완료됐고 공개 범위 내 과거 동일 매장 재등장 근거가 확인되지 않아 신규오픈으로 반영"

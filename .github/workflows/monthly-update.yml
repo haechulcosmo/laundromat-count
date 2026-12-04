@@ -170,6 +170,7 @@ jobs:
           timeout 180 python -m automation.resolve_reviews "$UPDATE_MONTH" || echo "자동 검수 시간 제한: 수집 데이터는 계속 반영합니다."
           python automation/promote_confirmed_reviews.py
           python automation/repair_app_data.py
+          python automation/audit_november_2026.py
 
       - name: 결과 요약
         if: steps.gate.outputs.run == 'true'
@@ -195,6 +196,7 @@ jobs:
           git config user.name "더런드리 업데이트 봇"
           git config user.email "actions@users.noreply.github.com"
           git add index.html automation/last-update.json
+          git add automation/november-2026-audit.json
           if [ -f automation/monthly-completions.json ]; then git add automation/monthly-completions.json; fi
           if git diff --cached --quiet; then
             echo "추가 변경사항이 없습니다."

@@ -1,0 +1,61 @@
+"""11월 검수 전 자동 신규 판정이 확정 통계에 포함되지 않도록 합니다."""
+from __future__ import annotations
+import json
+from collections import Counter
+from pathlib import Path
+from monthly_update import load_app_data, replace_app_data
+from repair_app_data import monthly_history
+from adjudication_policy import apply_owner_corrections, verified_new
+
+
+def main():
+    html, data = load_app_data()
+    records = data['records']
+    apply_owner_corrections(records)
+    removed = []
+    seen = {}
+    kept = []
+    for row in records:
+        name = ''.join(str(row.get('name') or '').split())
+        phone = str(row.get('phone') or '')
+        region = str(row.get('address') or '').split()[:2]
+        key = (name, phone, tuple(region), str(row.get('date') or '')[:10])
+        eligible = row.get('month') == '2026-11' and '*' not in name and len(name) >= 6 and bool(phone)
+        if eligible and key in seen:
+            canonical = seen[key]
+            canonical.setdefault('mergedRecordIds', []).append(row['id'])
+            for field in ['dbName', 'dbDate', 'dbUrl', 'qdbName', 'qdbDate', 'qdbUrl']:
+                if not canonical.get(field) and row.get(field):
+                    canonical[field] = row[field]
+            if canonical.get('dbName') and canonical.get('qdbName'):
+                canonical['source'] = 'DB랜드+QDB'
+            removed.append({'canonicalId': canonical['id'], 'record': row})
+            continue
+        if eligible:
+            seen[key] = row
+        kept.append(row)
+
+    unsafe_reasons = ('과거 동일 매장 재등장 근거가 확인되지 않아',)
+    for row in kept:
+        if row.get('month') != '2026-11' or row.get('adjudicationLocked'):
+            continue
+        if row.get('judgment') == '신규오픈' and not verified_new(row) and any(s in str(row.get('reason') or '') for s in unsafe_reasons):
+            row['previousAutomaticJudgment'] = {'judgment': row['judgment'], 'reason': row.get('reason'), 'evidenceType': row.get('evidenceType')}
+            row.update(judgment='사용자검토필요', reviewRequired=True,
+                       reason='상호 식별은 완료됐으나 등록일 이전 동일 위치 거리뷰 검수 미완료. 개설 판정 미확정.',
+                       evidenceType='운영이력 미검수')
+    data['records'] = kept
+    data['monthlyHistory'] = monthly_history(kept)
+    summary = {'month': '2026-11', 'total': sum(r.get('month') == '2026-11' for r in kept),
+               'judgments': dict(Counter(r.get('judgment') for r in kept if r.get('month') == '2026-11')),
+               'removedDuplicates': removed, 'roadviewReviewCompleted': False}
+    path = Path(__file__).parent / 'november-2026-audit.json'
+    previous = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+    summary['removedDuplicates'] = previous.get('removedDuplicates', []) + removed
+    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+    replace_app_data(html, data)
+    print(json.dumps({k:v for k,v in summary.items() if k != 'removedDuplicates'}, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()
