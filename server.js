@@ -98,9 +98,15 @@ app.post("/api/update/complete", async (req, res, next) => {
 
 app.get("/api/app-data", async (_req, res, next) => {
   try {
-    const response = await fetch(`${repoDataUrl}?refresh=${Date.now()}`, {
+    const headResponse = await fetch(`https://api.github.com/repos/haechulcosmo/laundromat-count/commits/master?t=${Date.now()}`, {
+      headers: { "user-agent": "thelaundry-market-dashboard", "accept": "application/vnd.github+json", "cache-control": "no-cache" },
+    });
+    if (!headResponse.ok) throw new Error(`최신 데이터 버전 조회 실패 (${headResponse.status})`);
+    const head = await headResponse.json();
+    const response = await fetch(repoDataUrl.replace('/master/', `/${head.sha}/`), {
       headers: { "user-agent": "thelaundry-market-dashboard", "cache-control": "no-cache" },
     });
+    if (!response.ok) throw new Error(`최신 데이터 조회 실패 (${response.status})`);
     const source = await response.text();
     res.set("cache-control", "no-store").json({ data: extractAppData(source) });
   } catch (error) { next(error); }
