@@ -38,6 +38,7 @@ jobs:
           python - <<'PY'
           import json
           import os
+          from pathlib import Path
           import urllib.request
           from datetime import datetime, timedelta, timezone
 
@@ -78,6 +79,15 @@ jobs:
                   requested = True
                   month = status["month"]
                   requested_at = status.get("requestedAt", "")
+
+          # 월초 예약 실행이 지연/누락되어도 이후 서버 실행에서 전월을 재시도합니다.
+          if event == "schedule" and not run:
+              previous_month = (datetime.now(KST).replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+              checkpoint = Path("automation/monthly-completions.json")
+              completed = json.loads(checkpoint.read_text()) if checkpoint.exists() else {}
+              if previous_month not in completed:
+                  run = True
+                  month = previous_month
 
           if event == "workflow_dispatch":
               if not month:
@@ -172,9 +182,20 @@ jobs:
       - name: 변경사항 커밋
         if: steps.gate.outputs.run == 'true'
         run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          summary = json.loads(Path('automation/last-update.json').read_text())
+          if not summary.get('partial', True) and not summary.get('error'):
+              path = Path('automation/monthly-completions.json')
+              completed = json.loads(path.read_text()) if path.exists() else {}
+              completed[summary['month']] = summary['updatedAt']
+              path.write_text(json.dumps(completed, indent=2))
+          PY
           git config user.name "더런드리 업데이트 봇"
           git config user.email "actions@users.noreply.github.com"
           git add index.html automation/last-update.json
+          if [ -f automation/monthly-completions.json ]; then git add automation/monthly-completions.json; fi
           if git diff --cached --quiet; then
             echo "추가 변경사항이 없습니다."
           else
