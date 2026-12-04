@@ -200,6 +200,7 @@ jobs:
             echo "추가 변경사항이 없습니다."
           else
             git commit -m "data: 셀프빨래방 시장 데이터 업데이트"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
             git push
           fi
 
