@@ -8,10 +8,37 @@ from repair_app_data import monthly_history
 from adjudication_policy import apply_owner_corrections, verified_new
 
 
+def apply_review_evidence(records: list[dict]) -> None:
+    path = Path(__file__).with_name('november-2026-review-evidence.json')
+    evidence = {item['id']: item for item in json.loads(path.read_text(encoding='utf-8'))}
+    for row in records:
+        item = evidence.get(row['id'])
+        if row.get('month') != '2026-11' or item is None:
+            continue
+        row['name'] = item.get('name', row['name'])
+        row['placeId'] = item['placeId']
+        row['address'] = item['address']
+        row['naverUrl'] = f"https://map.naver.com/p/entry/place/{item['placeId']}"
+        row['roadviewUrl'] = item['roadviewUrl']
+        row['evidenceNote'] = f"{item['roadviewDate']} 촬영 / {item['note']}"
+        if not item['judgment']:
+            continue
+        if item['roadviewDate'] >= row['date'][:7]:
+            raise ValueError(f"등록월 이후 거리뷰 근거: {row['id']}")
+        row.update(
+            judgment=item['judgment'], reviewRequired=False, adjudicationLocked=True,
+            reason=row['evidenceNote'], evidenceType='등록 전 거리뷰', evidenceUrl=item['roadviewUrl'],
+            roadviewVerified=True, roadviewEvidenceDate=item['roadviewDate'],
+            roadviewEvidenceUrl=item['roadviewUrl'],
+            roadviewBeforeRegistrationHasLaundry=item['judgment'] == '기존/양도매장',
+        )
+
+
 def main():
     html, data = load_app_data()
     records = data['records']
     apply_owner_corrections(records)
+    apply_review_evidence(records)
     removed = []
     seen = {}
     kept = []
@@ -48,7 +75,9 @@ def main():
     data['monthlyHistory'] = monthly_history(kept)
     summary = {'month': '2026-11', 'total': sum(r.get('month') == '2026-11' for r in kept),
                'judgments': dict(Counter(r.get('judgment') for r in kept if r.get('month') == '2026-11')),
-               'removedDuplicates': removed, 'roadviewReviewCompleted': False}
+               'removedDuplicates': removed,
+               'roadviewVerified': sum(r.get('month') == '2026-11' and r.get('roadviewVerified') is True for r in kept),
+               'roadviewReviewCompleted': False}
     path = Path(__file__).parent / 'november-2026-audit.json'
     previous = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     summary['removedDuplicates'] = previous.get('removedDuplicates', []) + removed
