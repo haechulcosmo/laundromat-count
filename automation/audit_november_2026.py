@@ -10,7 +10,8 @@ from adjudication_policy import apply_owner_corrections, verified_new
 
 def load_review_evidence() -> dict:
     evidence = {}
-    for filename in ('november-2026-review-evidence.json', 'midyear-2026-review-evidence.json'):
+    for filename in ('november-2026-review-evidence.json', 'midyear-2026-review-evidence.json',
+                     'early-2026-review-evidence.json'):
         path = Path(__file__).with_name(filename)
         for item in json.loads(path.read_text(encoding='utf-8')):
             key = (item.get('month', '2026-11'), item['id'])
@@ -30,6 +31,8 @@ def apply_review_evidence(records: list[dict], evidence: dict) -> list[dict]:
             item = excluded_by_place.get(row.get('placeId'))
         if item is None:
             continue
+        if item.get('sourceFields'):
+            row.update(item['sourceFields'])
         row['name'] = item.get('name', row['name'])
         if item.get('brand'):
             row.update(brand=item['brand'], brandStatus='네이버 확인')
@@ -41,6 +44,19 @@ def apply_review_evidence(records: list[dict], evidence: dict) -> list[dict]:
             row['address'] = item['address']
         if item.get('roadviewUrl'):
             row['roadviewUrl'] = item['roadviewUrl']
+        if item.get('archive') and not item['judgment']:
+            for stale in ('adjudicationLocked', 'evidenceUrl', 'operationEvidenceDate', 'roadviewVerified',
+                          'roadviewEvidenceDate', 'roadviewEvidenceUrl', 'roadviewBeforeRegistrationHasLaundry'):
+                row.pop(stale, None)
+            if not item.get('roadviewUrl'):
+                row.pop('roadviewUrl', None)
+            if item.get('clearIdentity'):
+                for stale in ('placeId', 'naverUrl', 'identityBasis', 'matchConfidence'):
+                    row.pop(stale, None)
+                row.update(identity='미확인', brandStatus='검증 근거 부족')
+            row.update(judgment='사용자검토필요', reviewRequired=True, reason=item['note'],
+                       evidenceNote=item['note'], evidenceType='운영이력 미확인')
+            continue
         if 'evidenceDate' in item:
             note = f"{item['evidenceDate']} / {item['note']}"
             if item['judgment'] == '집계 제외':
