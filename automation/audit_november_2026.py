@@ -34,6 +34,9 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
                        reason=note, evidenceNote=note, evidenceType='날짜가 확인된 플레이스 공지·리뷰',
                        evidenceUrl=item['evidenceUrl'], operationEvidenceDate=item['evidenceDate'])
             continue
+        if not item.get('roadviewDate') and not item['judgment']:
+            row['evidenceNote'] = item['note']
+            continue
         row['roadviewUrl'] = item['roadviewUrl']
         row['evidenceNote'] = f"{item['roadviewDate']} 촬영 / {item['note']}"
         if not item['judgment']:
@@ -57,6 +60,19 @@ def main():
     excluded = apply_review_evidence(records)
     excluded_ids = {item['id'] for item in excluded}
     removed = []
+    # 11월 2일 DB랜드와 QDB의 호텔런드리 오류역점은 매장과 전화 뒷자리가 일치한다.
+    hotel = next((row for row in records if row['id'] == 2026030436), None)
+    duplicate = next((row for row in records if row.get('month') == '2026-11'
+                      and row.get('dbName') == '호텔**역점' and row.get('phone') == '070-****-4026'
+                      and str(row.get('dbDate') or '').startswith('2026-11-02')), None)
+    if hotel is not None and duplicate is not None and hotel is not duplicate:
+        for field in ('dbName', 'dbDate', 'dbUrl'):
+            hotel[field] = duplicate[field]
+        hotel['date'] = duplicate['dbDate']
+        hotel['source'] = 'DB랜드+QDB'
+        hotel['identityBasis'] = '11월 2일 DB랜드·QDB 상호, 전화 끝자리 4026, 네이버 플레이스 주소 대조'
+        removed.append({'canonicalId': hotel['id'], 'record': duplicate})
+        excluded_ids.add(duplicate['id'])
     seen = {}
     kept = []
     for row in records:
