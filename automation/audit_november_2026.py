@@ -9,13 +9,22 @@ from adjudication_policy import apply_owner_corrections, verified_new
 
 
 def apply_review_evidence(records: list[dict]) -> list[dict]:
-    path = Path(__file__).with_name('november-2026-review-evidence.json')
-    evidence = {item['id']: item for item in json.loads(path.read_text(encoding='utf-8'))}
+    evidence = {}
+    for filename in ('november-2026-review-evidence.json', 'midyear-2026-review-evidence.json'):
+        path = Path(__file__).with_name(filename)
+        for item in json.loads(path.read_text(encoding='utf-8')):
+            key = (item.get('month', '2026-11'), item['id'])
+            if key in evidence:
+                raise ValueError(f'중복 검수 근거: {key}')
+            evidence[key] = item
     excluded_by_place = {item['placeId']: item for item in evidence.values() if item['judgment'] == '집계 제외'}
     excluded = []
     for row in records:
-        item = evidence.get(row['id']) or excluded_by_place.get(row.get('placeId'))
-        if row.get('month') != '2026-11' or item is None:
+        month = row.get('month')
+        item = evidence.get((month, row['id']))
+        if item is None and month == '2026-11':
+            item = excluded_by_place.get(row.get('placeId'))
+        if item is None:
             continue
         row['name'] = item.get('name', row['name'])
         if item.get('brand'):
@@ -36,7 +45,7 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
             if item['judgment'] == '기존/양도매장' and item['evidenceDate'] >= row['date'][:10]:
                 raise ValueError(f"등록일 이후 운영 근거: {row['id']}")
             row.update(judgment=item['judgment'], reviewRequired=False, adjudicationLocked=True,
-                       reason=note, evidenceNote=note, evidenceType='날짜가 확인된 플레이스 공지·리뷰',
+                       reason=note, evidenceNote=note, evidenceType=item.get('evidenceType', '날짜가 확인된 플레이스 공지·리뷰'),
                        evidenceUrl=item['evidenceUrl'], operationEvidenceDate=item['evidenceDate'])
             continue
         if not item.get('roadviewDate') and not item['judgment']:
