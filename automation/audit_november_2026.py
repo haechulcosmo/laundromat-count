@@ -6,6 +6,7 @@ from pathlib import Path
 from monthly_update import load_app_data, replace_app_data
 from repair_app_data import monthly_history
 from adjudication_policy import apply_owner_corrections, verified_new
+from reconcile_2026_sources import reconcile
 
 
 def load_review_evidence() -> dict:
@@ -168,7 +169,13 @@ def main():
                        reason='상호 식별은 완료됐으나 등록일 이전 동일 위치 거리뷰 검수 미완료. 개설 판정 미확정.',
                        evidenceType='운영이력 미검수')
     kept = archive_unresolved(kept, archive)
+    source_report = reconcile(kept, [item['record'] for item in archive.values()])
+    kept.sort(key=lambda row: row['date'].replace(' ', 'T')[:19], reverse=True)
     data['records'] = kept
+    data['dbLandAuditCoverage2026'] = source_report['coverage']
+    source_audit = Path(__file__).with_name('2026-source-coverage.json')
+    source_audit.write_text(json.dumps({k: v for k, v in source_report.items() if k != 'linkedNow'},
+                                      ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     audit_counts = dict(sorted(Counter(key[0] for key in archive).items()))
     data['unresolvedAuditExcludedByMonth'] = audit_counts
     archive_path.write_text(json.dumps(list(archive.values()), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
