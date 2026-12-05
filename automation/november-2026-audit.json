@@ -1,10 +1,9 @@
 {
   "month": "2026-11",
-  "total": 84,
+  "total": 66,
   "judgments": {
     "신규오픈": 12,
-    "사용자검토필요": 19,
-    "기존/양도매장": 53
+    "기존/양도매장": 54
   },
   "removedDuplicates": [
     {
@@ -86,6 +85,7 @@
       }
     }
   ],
+  "unresolvedExcluded": 18,
   "roadviewVerified": 22,
   "roadviewReviewCompleted": false,
   "excludedNonStores": [

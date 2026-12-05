@@ -8,7 +8,7 @@ from repair_app_data import monthly_history
 from adjudication_policy import apply_owner_corrections, verified_new
 
 
-def apply_review_evidence(records: list[dict]) -> list[dict]:
+def load_review_evidence() -> dict:
     evidence = {}
     for filename in ('november-2026-review-evidence.json', 'midyear-2026-review-evidence.json'):
         path = Path(__file__).with_name(filename)
@@ -17,6 +17,10 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
             if key in evidence:
                 raise ValueError(f'중복 검수 근거: {key}')
             evidence[key] = item
+    return evidence
+
+
+def apply_review_evidence(records: list[dict], evidence: dict) -> list[dict]:
     excluded_by_place = {item['placeId']: item for item in evidence.values() if item['judgment'] == '집계 제외'}
     excluded = []
     for row in records:
@@ -50,6 +54,8 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
             continue
         if not item.get('roadviewDate') and not item['judgment']:
             row['evidenceNote'] = item['note']
+            if item.get('archive'):
+                row.update(judgment='사용자검토필요', reviewRequired=True, reason=item['note'])
             continue
         row['roadviewUrl'] = item['roadviewUrl']
         row['evidenceNote'] = f"{item['roadviewDate']} 촬영 / {item['note']}"
@@ -67,11 +73,36 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
     return excluded
 
 
+def archive_unresolved(records: list[dict], archive: dict) -> list[dict]:
+    kept = []
+    for row in records:
+        key = (row.get('month'), row['id'])
+        if '2026-07' <= (key[0] or '') <= '2026-11' and row.get('judgment') == '사용자검토필요':
+            archive[key] = {
+                'disposition': '근거 부족 — 신규·기존 통계에서 제외',
+                'note': row.get('evidenceNote') or row.get('reason') or '날짜 있는 개점·운영 근거 미확인.',
+                'record': row,
+            }
+        else:
+            kept.append(row)
+    return kept
+
+
 def main():
     html, data = load_app_data()
     records = data['records']
+    archive_path = Path(__file__).with_name('july-november-2026-unresolved.json')
+    previous_archive = json.loads(archive_path.read_text(encoding='utf-8')) if archive_path.exists() else []
+    archive = {(item['record']['month'], item['record']['id']): item for item in previous_archive}
+    evidence = load_review_evidence()
+    active_keys = {(row['month'], row['id']) for row in records}
+    for key in list(archive):
+        if evidence.get(key, {}).get('judgment') in {'신규오픈', '기존/양도매장', '집계 제외'}:
+            item = archive.pop(key)
+            if key not in active_keys:
+                records.append(item['record'])
     apply_owner_corrections(records)
-    excluded = apply_review_evidence(records)
+    excluded = apply_review_evidence(records, evidence)
     excluded_ids = {item['id'] for item in excluded}
     removed = []
     # 11월 2일 DB랜드와 QDB의 호텔런드리 오류역점은 매장과 전화 뒷자리가 일치한다.
@@ -120,11 +151,16 @@ def main():
             row.update(judgment='사용자검토필요', reviewRequired=True,
                        reason='상호 식별은 완료됐으나 등록일 이전 동일 위치 거리뷰 검수 미완료. 개설 판정 미확정.',
                        evidenceType='운영이력 미검수')
+    kept = archive_unresolved(kept, archive)
     data['records'] = kept
+    audit_counts = dict(sorted(Counter(key[0] for key in archive).items()))
+    data['unresolvedAuditExcludedByMonth'] = audit_counts
+    archive_path.write_text(json.dumps(list(archive.values()), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     data['monthlyHistory'] = monthly_history(kept)
     summary = {'month': '2026-11', 'total': sum(r.get('month') == '2026-11' for r in kept),
                'judgments': dict(Counter(r.get('judgment') for r in kept if r.get('month') == '2026-11')),
                'removedDuplicates': removed,
+               'unresolvedExcluded': audit_counts.get('2026-11', 0),
                'roadviewVerified': sum(r.get('month') == '2026-11' and r.get('roadviewVerified') is True for r in kept),
                'roadviewReviewCompleted': False}
     path = Path(__file__).parent / 'november-2026-audit.json'
