@@ -18,11 +18,16 @@ def apply_review_evidence(records: list[dict]) -> list[dict]:
         if row.get('month') != '2026-11' or item is None:
             continue
         row['name'] = item.get('name', row['name'])
-        row['placeId'] = item['placeId']
+        if item.get('brand'):
+            row.update(brand=item['brand'], brandStatus='네이버 확인')
+        if item.get('placeId'):
+            row['placeId'] = item['placeId']
+            row['naverUrl'] = f"https://map.naver.com/p/entry/place/{item['placeId']}"
         if item.get('address'):
             row.setdefault('sourceAddress', row['address'])
             row['address'] = item['address']
-        row['naverUrl'] = f"https://map.naver.com/p/entry/place/{item['placeId']}"
+        if item.get('roadviewUrl'):
+            row['roadviewUrl'] = item['roadviewUrl']
         if 'evidenceDate' in item:
             note = f"{item['evidenceDate']} / {item['note']}"
             if item['judgment'] == '집계 제외':

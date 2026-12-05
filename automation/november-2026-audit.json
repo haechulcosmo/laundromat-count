@@ -1,10 +1,10 @@
 {
   "month": "2026-11",
-  "total": 85,
+  "total": 84,
   "judgments": {
-    "신규오픈": 7,
-    "사용자검토필요": 32,
-    "기존/양도매장": 46
+    "신규오픈": 10,
+    "사용자검토필요": 22,
+    "기존/양도매장": 52
   },
   "removedDuplicates": [
     {
@@ -86,7 +86,7 @@
       }
     }
   ],
-  "roadviewVerified": 18,
+  "roadviewVerified": 20,
   "roadviewReviewCompleted": false,
   "excludedNonStores": [
     {
@@ -94,6 +94,12 @@
       "name": "대신 빨래 수거배달",
       "reason": "2026-11-06 / 사업자가 빨래방 이용을 대행하는 수거·배달 서비스라고 공지. 신규 셀프빨래방 집계 범위에서 제외.",
       "evidenceUrl": "https://pcmap.place.naver.com/place/2076866678/feed"
+    },
+    {
+      "id": 2026030450,
+      "name": "의식주컴퍼니",
+      "reason": "2026-11-17 / 상호·공개 연결 전화 끝자리 4951·주소를 대조. 사업자 채용 공고상 같은 주소가 런드리고 군포 세탁공장으로 확인돼 셀프빨래방 집계 제외.",
+      "evidenceUrl": "https://www.jobkorea.co.kr/Recruit/GI_Read/50379248"
     }
   ]
 }
