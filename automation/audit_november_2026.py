@@ -7,6 +7,7 @@ from monthly_update import load_app_data, replace_app_data
 from repair_app_data import monthly_history
 from adjudication_policy import apply_owner_corrections, verified_new
 from reconcile_2026_sources import reconcile
+from annual_roadview_queue import inventory, VERIFIED_EVIDENCE
 
 
 def load_review_evidence() -> dict:
@@ -23,7 +24,8 @@ def load_review_evidence() -> dict:
 
 
 def apply_review_evidence(records: list[dict], evidence: dict) -> list[dict]:
-    excluded_by_place = {item['placeId']: item for item in evidence.values() if item['judgment'] == '집계 제외'}
+    excluded_by_place = {item['placeId']: item for (month, _), item in evidence.items()
+                         if month == '2026-11' and item['judgment'] == '집계 제외'}
     excluded = []
     for row in records:
         month = row.get('month')
@@ -90,14 +92,16 @@ def apply_review_evidence(records: list[dict], evidence: dict) -> list[dict]:
     return excluded
 
 
-def archive_unresolved(records: list[dict], archive: dict) -> list[dict]:
+def archive_unresolved(records: list[dict], archive: dict, evidence: dict) -> list[dict]:
     kept = []
     for row in records:
         key = (row.get('month'), row['id'])
-        if '2026-07' <= (key[0] or '') <= '2026-11' and row.get('judgment') == '사용자검토필요':
+        item = evidence.get(key, {})
+        if ('2026-07' <= (key[0] or '') <= '2026-11' or item.get('archive')) and row.get('judgment') == '사용자검토필요':
             archive[key] = {
                 'disposition': '근거 부족 — 신규·기존 통계에서 제외',
                 'note': row.get('evidenceNote') or row.get('reason') or '날짜 있는 개점·운영 근거 미확인.',
+                'evidenceUrl': item.get('evidenceUrl') or item.get('roadviewUrl') or row.get('naverUrl', ''),
                 'record': row,
             }
         else:
@@ -114,10 +118,17 @@ def main():
     evidence = load_review_evidence()
     active_keys = {(row['month'], row['id']) for row in records}
     for key in list(archive):
-        if evidence.get(key, {}).get('judgment') in {'신규오픈', '기존/양도매장', '집계 제외'}:
+        item = evidence.get(key, {})
+        if archive[key].get('disposition') == '셀프빨래방 아님 — 집계 제외' and item.get('judgment') == '집계 제외':
+            continue
+        if item.get('judgment') in {'신규오픈', '기존/양도매장', '집계 제외'}:
             item = archive.pop(key)
             if key not in active_keys:
                 records.append(item['record'])
+        elif item.get('archive') and key not in active_keys:
+            apply_review_evidence([archive[key]['record']], {key: item})
+            archive[key]['note'] = item['note']
+            archive[key]['evidenceUrl'] = item.get('evidenceUrl') or item.get('roadviewUrl') or archive[key]['record'].get('naverUrl', '')
     apply_owner_corrections(records)
     excluded = apply_review_evidence(records, evidence)
     excluded_ids = {item['id'] for item in excluded}
@@ -138,7 +149,15 @@ def main():
     seen = {}
     kept = []
     for row in records:
-        if row['id'] in excluded_ids and row.get('month') == '2026-11':
+        if row['id'] in excluded_ids:
+            key = row.get('month'), row['id']
+            if '2026-08' <= (key[0] or '') <= '2026-10' and evidence.get(key, {}).get('judgment') == '집계 제외':
+                item = evidence[key]
+                archive[key] = {'disposition': '셀프빨래방 아님 — 집계 제외',
+                                'note': item['note'], 'evidenceUrl': item['evidenceUrl'], 'record': row}
+            elif row.get('month') != '2026-11':
+                # Only remove verified exclusions in the explicitly reviewed period.
+                kept.append(row)
             continue
         name = ''.join(str(row.get('name') or '').split())
         phone = str(row.get('phone') or '')
@@ -168,7 +187,7 @@ def main():
             row.update(judgment='사용자검토필요', reviewRequired=True,
                        reason='상호 식별은 완료됐으나 등록일 이전 동일 위치 거리뷰 검수 미완료. 개설 판정 미확정.',
                        evidenceType='운영이력 미검수')
-    kept = archive_unresolved(kept, archive)
+    kept = archive_unresolved(kept, archive, evidence)
     source_report = reconcile(kept, [item['record'] for item in archive.values()])
     kept.sort(key=lambda row: row['date'].replace(' ', 'T')[:19], reverse=True)
     data['records'] = kept
@@ -176,8 +195,19 @@ def main():
     source_audit = Path(__file__).with_name('2026-source-coverage.json')
     source_audit.write_text(json.dumps({k: v for k, v in source_report.items() if k != 'linkedNow'},
                                       ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    audit_counts = dict(sorted(Counter(key[0] for key in archive).items()))
+    audit_counts = dict(sorted(Counter(key[0] for key, item in archive.items()
+                                       if item.get('disposition') != '셀프빨래방 아님 — 집계 제외').items()))
     data['unresolvedAuditExcludedByMonth'] = audit_counts
+    counts = {}
+    for row in inventory(data, list(archive.values()), '2026'):
+        if row['month'] > '2026-11':
+            continue
+        c = counts.setdefault(row['month'], {'total': 0, 'verified': 0, 'provisionalInTable': 0})
+        c['total'] += 1
+        verified = row['auditEvidence'] in VERIFIED_EVIDENCE
+        c['verified'] += verified
+        c['provisionalInTable'] += not verified and row['auditLocation'] == '대시보드'
+    data['reviewCoverage2026'] = counts
     archive_path.write_text(json.dumps(list(archive.values()), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     data['monthlyHistory'] = monthly_history(kept)
     summary = {'month': '2026-11', 'total': sum(r.get('month') == '2026-11' for r in kept),
@@ -189,8 +219,11 @@ def main():
     path = Path(__file__).parent / 'november-2026-audit.json'
     previous = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     summary['removedDuplicates'] = previous.get('removedDuplicates', []) + removed
+    midyear_excluded_ids = {identifier for (month, identifier), item in evidence.items()
+                            if '2026-08' <= month <= '2026-10' and item['judgment'] == '집계 제외'}
     summary['excludedNonStores'] = previous.get('excludedNonStores', []) + [
         item for item in excluded if item['id'] not in {row['id'] for row in previous.get('excludedNonStores', [])}
+        and item['id'] not in midyear_excluded_ids
     ]
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     replace_app_data(html, data)

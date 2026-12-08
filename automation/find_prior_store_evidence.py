@@ -1,6 +1,7 @@
 """공단 상권자료 분기 ZIP과 대시보드를 대조해 등록 전 영업 근거 후보만 출력한다."""
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
@@ -30,9 +31,9 @@ def road(value: str) -> tuple[str, str] | None:
     return m.groups() if m else None
 
 
-def main(paths: list[str]) -> None:
+def main(paths: list[str], from_month: str = '2026-07', through_month: str = '2026-11') -> None:
     _, data = load_app_data()
-    records = [r for r in data['records'] if '2026-07' <= r['month'] <= '2026-11'
+    records = [r for r in data['records'] if from_month <= r['month'] <= through_month
                and r['judgment'] != '기존/양도매장' and not r.get('adjudicationLocked')]
     by_name, by_road = defaultdict(list), defaultdict(list)
     for r in records:
@@ -53,10 +54,18 @@ def main(paths: list[str]) -> None:
                 if not member.lower().endswith('.csv') or member.endswith('/') or '__MACOSX' in member:
                     continue
                 with z.open(member) as f:
-                    reader = csv.DictReader(io.TextIOWrapper(f, encoding='utf-8-sig'))
-                    for store in reader:
-                        if store.get('상권업종소분류코드') != 'S20902' and '셀프빨래방' not in norm(store.get('상권업종소분류명', '')):
+                    reader = csv.reader(io.TextIOWrapper(f, encoding='utf-8-sig', newline=''))
+                    header = next(reader, [])
+                    if not {'상권업종소분류코드', '상권업종소분류명'}.issubset(header):
+                        continue
+                    code_col = header.index('상권업종소분류코드')
+                    label_col = header.index('상권업종소분류명')
+                    for cells in reader:
+                        if len(cells) <= max(code_col, label_col):
                             continue
+                        if cells[code_col] != 'S20902' and '셀프빨래방' not in cells[label_col].replace(' ', ''):
+                            continue
+                        store = dict(zip(header, cells))
                         addr = store.get('도로명주소', '')
                         street = road(addr)
                         name = store.get('상호명', '')
@@ -82,4 +91,9 @@ def main(paths: list[str]) -> None:
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('paths', nargs='+')
+    parser.add_argument('--from-month', default='2026-07')
+    parser.add_argument('--through-month', default='2026-11')
+    args = parser.parse_args(sys.argv[1:])
+    main(args.paths, args.from_month, args.through_month)

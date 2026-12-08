@@ -13,7 +13,14 @@ from monthly_update import DBLAND_SNAPSHOT, load_app_data, phone_suffix
 
 START, END = '2026-01', '2026-10'
 VERIFIED_LINKS = ((2026030391, '2026-09-09', '0669'), (2026030399, '2026-09-04', '5271'),
-                  (2026030400, '2026-09-18', '0270'))
+                  (2026030400, '2026-09-18', '0270'),
+                  (2026030395, '2026-09-29', '3103'), (2026030363, '2026-09-27', '1556'),
+                  (2026030383, '2026-09-30', '8315'), (2026030385, '2026-09-15', '2601'),
+                  (2026030361, '2026-10-15', '5858'), (2026030492, '2026-09-30', '1079'),
+                  (2026030341, '2026-09-12', '8683'), (2026030396, '2026-09-09', '7645'))
+# Existing DB labels on these two rows belonged to another branch; replace them before reconciliation.
+VERIFIED_DB_CORRECTIONS = ((2026030465, '2026-10-25', '9254'), (2026030472, '2026-10-12', '6186'))
+VERIFIED_ADDITIONAL_DB_ROWS = ((2026030375, '2026-10-17', '2797'),)
 CITY_PREFIXES = {
     '서울': ('서울',), '부산': ('부산',), '대구': ('대구',), '인천': ('인천',),
     '대전': ('대전',), '울산': ('울산',), '세종': ('세종',), '경기': ('경기',),
@@ -120,16 +127,73 @@ def apply_verified_events(records: list[dict], rows: list[dict]) -> None:
             current.update(evidenceUrl=item['evidenceUrl'], operationEvidenceDate=item['evidenceDate'])
 
 
+def merge_same_place_same_day(records: list[dict]) -> list[dict]:
+    """A verified backfill must not create a second event for the same Place and day."""
+    groups = defaultdict(list)
+    for row in records:
+        if row.get('placeId') and row.get('month', '').startswith('2026-'):
+            groups[str(row['placeId']), row['date'][:10]].append(row)
+    dropped = set()
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        keep = max(group, key=lambda row: (row.get('roadviewVerified') is True,
+                   bool(row.get('adjudicationLocked')), bool(row.get('operationEvidenceDate')),
+                   bool(row.get('dbName') and row.get('qdbName')), -row['id']))
+        for row in group:
+            if row is keep:
+                continue
+            dropped.add(id(row))
+            ids = set(keep.get('mergedRecordIds', [])) | set(row.get('mergedRecordIds', [])) | {row['id']}
+            keep['mergedRecordIds'] = sorted(ids - {keep['id']})
+            db_fields = ('dbName', 'dbDate', 'dbUrl', 'dbSourcePhone', 'dbAddress')
+            if row.get('dbName') and row.get('dbDate') and row.get('dbDate') != keep.get('dbDate'):
+                extra = keep.setdefault('additionalDbRegistrations', [])
+                for entry in [{k: row[k] for k in db_fields if row.get(k)}, *row.get('additionalDbRegistrations', [])]:
+                    if entry not in extra:
+                        extra.append(entry)
+            for field in (*db_fields, 'qdbName', 'qdbDate', 'qdbUrl', 'qdbAddress'):
+                if not keep.get(field) and row.get(field):
+                    keep[field] = row[field]
+        if keep.get('dbName') and keep.get('qdbName'):
+            keep['source'] = 'DB랜드+QDB'
+            db_date, qdb_date = keep.get('dbDate'), keep.get('qdbDate')
+            if db_date and qdb_date and db_date[:10] == qdb_date[:10] == keep['date'][:10]:
+                keep['date'] = min(db_date.replace(' ', 'T'), qdb_date.replace(' ', 'T'))
+    return [row for row in records if id(row) not in dropped]
+
+
 def reconcile(records: list[dict], archived: list[dict]) -> dict:
     rows = snapshot_rows()
     apply_verified_events(records, rows)
+    records[:] = merge_same_place_same_day(records)
     pool = records + archived
+    by_id = {r['id']: r for r in pool}
+    for identifier, when, suffix in VERIFIED_DB_CORRECTIONS:
+        r = by_id.get(identifier)
+        if r and phone_suffix(r['phone']) == suffix:
+            raw = raw_row_for(rows, when, suffix)
+            add_db_evidence(r, raw)
+            r['dbAddress'] = raw['address']
     for identifier, when, suffix in VERIFIED_LINKS:
-        r = next((candidate for candidate in pool if candidate['id'] == identifier), None)
+        r = by_id.get(identifier)
         if r and not r.get('dbName') and phone_suffix(r['phone']) == suffix:
             add_db_evidence(r, raw_row_for(rows, when, suffix))
+    for identifier, when, suffix in VERIFIED_ADDITIONAL_DB_ROWS:
+        r = by_id.get(identifier)
+        if r and phone_suffix(r['phone']) == suffix:
+            row = {}
+            add_db_evidence(row, raw_row_for(rows, when, suffix))
+            row.pop('source')
+            extra = r.setdefault('additionalDbRegistrations', [])
+            if row not in extra:
+                extra.append(row)
     known = {(str(r.get('dbDate') or '').replace(' ', 'T')[:19], normalized_name(r.get('dbName')), phone_key(r.get('dbSourcePhone') or r.get('phone')))
              for r in pool if r.get('dbDate') and r.get('dbName')}
+    known.update((extra['dbDate'].replace(' ', 'T')[:19], normalized_name(extra['dbName']),
+                  phone_key(extra.get('dbSourcePhone') or row.get('phone')))
+                 for row in pool for extra in row.get('additionalDbRegistrations', [])
+                 if extra.get('dbDate') and extra.get('dbName'))
     index = defaultdict(list)
     for r in pool:
         p = phone_key(r.get('phone'))

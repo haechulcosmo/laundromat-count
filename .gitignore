@@ -8,5 +8,7 @@ __pycache__/
 node_modules/
 functions/node_modules/
 firebase-public/
+firebase-preview/
+.audit-cache/
 dist/
 .firebase/

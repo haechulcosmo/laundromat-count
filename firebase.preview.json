@@ -1,0 +1,6 @@
+{
+  "hosting": {
+    "public": "firebase-preview",
+    "ignore": ["**/.*", "**/node_modules/**"]
+  }
+}
